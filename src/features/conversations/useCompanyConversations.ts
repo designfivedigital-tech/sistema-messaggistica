@@ -29,12 +29,52 @@ type CompanyConversationRow = {
   unread_count: number | string | null;
 };
 
+type CustomerEmailRow = {
+  customer_id: string;
+  email: string | null;
+};
+
+/*
+ * Le email stanno in auth.users: le recupera una
+ * funzione dedicata. Un suo errore non deve
+ * bloccare l'elenco delle conversazioni.
+ */
+async function getCustomerEmails(): Promise<
+  Map<string, string>
+> {
+  const { data, error } = await supabase.rpc(
+    "get_company_customer_emails",
+  );
+
+  if (error) {
+    console.error(
+      "Errore recupero email clienti:",
+      error,
+    );
+
+    return new Map();
+  }
+
+  const emails = new Map<string, string>();
+
+  for (const row of (data as CustomerEmailRow[] | null) ??
+    []) {
+    if (row.email) {
+      emails.set(row.customer_id, row.email);
+    }
+  }
+
+  return emails;
+}
+
 async function getCompanyConversations(): Promise<
   CompanyConversation[]
 > {
-  const { data, error } = await supabase.rpc(
-    "get_company_conversations",
-  );
+  const [{ data, error }, customerEmails] =
+    await Promise.all([
+      supabase.rpc("get_company_conversations"),
+      getCustomerEmails(),
+    ]);
 
   if (error) {
     console.error(
@@ -47,8 +87,6 @@ async function getCompanyConversations(): Promise<
 
   const rows =
     (data as CompanyConversationRow[] | null) ?? [];
-
-    console.log("Conversazioni azienda:", rows);
 
   return rows.map(
     (row): CompanyConversation => ({
@@ -68,7 +106,9 @@ async function getCompanyConversations(): Promise<
         row.customer_display_name ??
         "Cliente",
       email:
-        row.customer_email ?? null,
+        row.customer_email ??
+        customerEmails.get(row.customer_id) ??
+        null,
       avatar_url:
         row.customer_avatar_url ?? null,
       website_url:
