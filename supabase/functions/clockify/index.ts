@@ -144,9 +144,45 @@ async function clockifyRequest<T>(
 
     console.error("Clockify request failed", {
       path,
+      method: init.method ?? "GET",
       status: response.status,
       details: details.slice(0, 500),
     });
+
+    /*
+     * Clockify spiega il motivo nel campo
+     * "message" (es. campi obbligatori mancanti):
+     * lo mostriamo all'operatore.
+     */
+    let clockifyMessage: string | null = null;
+
+    try {
+      const parsed = JSON.parse(details) as {
+        message?: unknown;
+      };
+
+      if (
+        typeof parsed.message === "string" &&
+        parsed.message.trim().length > 0
+      ) {
+        clockifyMessage = parsed.message.trim();
+      }
+    } catch {
+      // Risposta non JSON.
+    }
+
+    if (
+      response.status === 400 ||
+      response.status === 422
+    ) {
+      throw new HttpError(
+        400,
+        clockifyMessage
+          ? `Clockify: ${clockifyMessage}`
+          : `Errore Clockify (${response.status})`,
+        "clockify-rejected",
+      );
+    }
 
     throw new HttpError(
       response.status === 401 ||
@@ -265,6 +301,16 @@ async function getNote(
   }
 
   return data as NoteRow;
+}
+
+/*
+ * Clockify vuole le date nel formato
+ * yyyy-MM-ddTHH:mm:ssZ, senza millisecondi.
+ */
+function clockifyNow(): string {
+  return new Date()
+    .toISOString()
+    .replace(/\.\d{3}Z$/, "Z");
 }
 
 function getDurationSeconds(
@@ -394,7 +440,7 @@ async function stopRunningTimer(
     return null;
   }
 
-  const end = new Date().toISOString();
+  const end = clockifyNow();
 
   await clockifyRequest(
     operator.api_key,
@@ -694,7 +740,7 @@ async function startTimer(
     operator,
   );
 
-  const start = new Date().toISOString();
+  const start = clockifyNow();
 
   const entry =
     await clockifyRequest<ClockifyTimeEntry>(
