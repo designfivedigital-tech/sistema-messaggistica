@@ -380,13 +380,31 @@ async function syncNoteTimer(
       );
   } catch (error) {
     /*
-     * Registrazione eliminata su Clockify:
-     * il timer viene chiuso senza durata.
+     * Registrazione non leggibile: eliminata,
+     * oppure Clockify risponde "doesn't belong
+     * to Workspace". Se è il timer in corso
+     * dell'operatore va fermato, altrimenti la
+     * nota viene chiusa senza durata.
      */
     if (
       error instanceof HttpError &&
-      error.status === 404
+      (error.status === 404 ||
+        error.code === "clockify-rejected")
     ) {
+      console.warn("Clockify time entry not readable", {
+        noteId: note.id,
+        timeEntryId: note.clockify_time_entry_id,
+        message: error.message,
+      });
+
+      const running = await getRunningEntry(operator);
+
+      if (
+        running?.id === note.clockify_time_entry_id
+      ) {
+        return false;
+      }
+
       const { error: updateError } = await admin
         .from("customer_notes")
         .update({
@@ -423,8 +441,7 @@ async function syncNoteTimer(
   return true;
 }
 
-async function stopRunningTimer(
-  admin: AdminClient,
+async function getRunningEntry(
   operator: OperatorRow,
 ): Promise<ClockifyTimeEntry | null> {
   const running = await clockifyRequest<
@@ -434,7 +451,14 @@ async function stopRunningTimer(
     `/workspaces/${operator.workspace_id}/user/${operator.clockify_user_id}/time-entries?in-progress=true`,
   );
 
-  const entry = running?.[0];
+  return running?.[0] ?? null;
+}
+
+async function stopRunningTimer(
+  admin: AdminClient,
+  operator: OperatorRow,
+): Promise<ClockifyTimeEntry | null> {
+  const entry = await getRunningEntry(operator);
 
   if (!entry) {
     return null;
